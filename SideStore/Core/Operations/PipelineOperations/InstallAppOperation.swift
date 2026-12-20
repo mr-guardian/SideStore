@@ -57,7 +57,7 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
         let backgroundContext = self.context.dbBackgroundContext
         
         self.setProgress(10)
-        let authTeam = try await AuthManager.shared.getAuthenticatedTeam()
+        let authTeam = try await self.context.resolvedAuthenticatedTeam()
         do {
             let installedApp = try await installApp(
                 in: backgroundContext,
@@ -234,13 +234,15 @@ final class InstallAppOperation: BasePipelineOperation<InstallAppOperationContex
                                 originalBundleIdentifier: self.context.bundleIdentifier,
                                 certificateSerialNumber: customCertSerial,
                                 storeBuildVersion: storeBuildVersion,
+                                signedByAccountID: self.context.resolvedSigningAccountID,
                                 context: backgroundContext
                             )
         if !Self.isDifferentSideStoreContainer(installedApp, resignedAppBundle) {
             installedApp.update(
                 resignedAppBundle: resignedAppBundle,
                 certificateSerialNumber: customCertSerial,
-                storeBuildVersion: storeBuildVersion
+                storeBuildVersion: storeBuildVersion,
+                signedByAccountID: self.context.resolvedSigningAccountID
             )
             installedApp.certificateStatus = self.context.targetCertStatus ?? installedApp.certificateStatus
             installedApp.customBundleIdentifier = context.customBundleIdentifier

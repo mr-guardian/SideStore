@@ -22,6 +22,23 @@ public final class AuthManager: @unchecked Sendable {
     
     private var team: ALTTeam?
     private var session: ALTAppleAPISession?
+    private var teamsByAccountID: [String: ALTTeam] = [:]
+    private var sessionsByAccountID: [String: ALTAppleAPISession] = [:]
+
+    public var accounts: [AccountRecord] {
+        Keychain.shared.getAccountRecords()
+    }
+
+    public var activeAccountID: String? {
+        Keychain.shared.activeAccountRecord()?.accountID
+    }
+
+    public func isAuthenticated(accountID: String) -> Bool {
+        let hasEmail = Keychain.shared.appleID(for: accountID) != nil || Keychain.shared.accountRecord(for: accountID) != nil
+        let hasPassword = Keychain.shared.password(for: accountID) != nil
+        let hasToken = Keychain.shared.xcodeToken(for: accountID) != nil
+        return hasEmail && (hasPassword || hasToken)
+    }
 
     public var isAuthenticated: Bool {
         let hasEmail = Keychain.shared.appleIDEmailAddress != nil
@@ -92,21 +109,133 @@ public final class AuthManager: @unchecked Sendable {
             SideSignConfigManager.shared.resetToDefaults()
         }
 
+        if let activeID = self.activeAccountID {
+            self.sessionsByAccountID.removeValue(forKey: activeID)
+            self.teamsByAccountID.removeValue(forKey: activeID)
+            Keychain.shared.removeAccountRecord(accountID: activeID, keepAnisetteData: keepAnisetteData)
+        }
+
         AnisetteDataManager.shared.clearCache()
+    }
+
+    public func signOut(
+        accountID: String,
+        keepCertificate: Bool = false,
+        keepAnisetteData: Bool = true
+    ) async {
+        self.sessionsByAccountID.removeValue(forKey: accountID)
+        self.teamsByAccountID.removeValue(forKey: accountID)
+
+        if !keepCertificate {
+            CertificateManager.shared.clearCertificate(for: accountID)
+        }
+
+        let wasActive = (self.activeAccountID == accountID)
+        Keychain.shared.removeAccountRecord(accountID: accountID, keepAnisetteData: keepAnisetteData)
+
+        if wasActive {
+            self.session = nil
+            self.team = nil
+            if let nextActive = Keychain.shared.activeAccountRecord() {
+                try? await self.switchActiveAccount(to: nextActive.accountID)
+            } else {
+                await DatabaseManager.shared.deactivateActiveAccountAndTeam()
+            }
+        }
+        AnisetteDataManager.shared.clearCache()
+    }
+
+    @discardableResult
+    public func saveAuthenticatedAccount(
+        account: ALTAccount,
+        session: ALTAppleAPISession,
+        password: String?,
+        team: ALTTeam? = nil,
+        makeActive: Bool = true
+    ) -> AccountRecord {
+        let existing = Keychain.shared.accountRecord(for: account.identifier)
+            ?? Keychain.shared.accountRecord(forAppleID: account.appleID)
+        let accountID = existing?.accountID ?? account.identifier
+
+        Keychain.shared.setAppleID(account.appleID, for: accountID)
+        if let password = password {
+            Keychain.shared.setPassword(password, for: accountID)
+        }
+        Keychain.shared.setAdsid(session.dsid, for: accountID)
+        Keychain.shared.setXcodeToken(session.authToken, for: accountID)
+
+        let record = AccountRecord(
+            accountID: accountID,
+            appleID: account.appleID,
+            adsid: session.dsid,
+            teamID: team?.identifier ?? existing?.teamID,
+            isActive: makeActive || (existing?.isActive ?? Keychain.shared.getAccountRecords().isEmpty),
+            createdAt: existing?.createdAt ?? Date()
+        )
+        let saved = Keychain.shared.upsertAccountRecord(record)
+
+        self.sessionsByAccountID[accountID] = session
+        if let team = team {
+            self.teamsByAccountID[accountID] = team
+        }
+        if saved.isActive {
+            self.session = session
+            if let team = team {
+                self.team = team
+            }
+        }
+        return saved
+    }
+
+    public func switchActiveAccount(to accountID: String) async throws {
+        guard Keychain.shared.accountRecord(for: accountID) != nil else {
+            throw OperationError.notAuthenticated
+        }
+        Keychain.shared.setActiveAccount(accountID: accountID)
+        self.session = self.sessionsByAccountID[accountID]
+        self.team = self.teamsByAccountID[accountID]
+        _ = try? CertificateManager.shared.loadActiveCertificate()
+
+        let bgContext = DatabaseManager.shared.persistentContainer.newBackgroundContext()
+        let targetAppleID = Keychain.shared.appleID(for: accountID) ?? Keychain.shared.accountRecord(for: accountID)?.appleID
+        let targetTeamID = Keychain.shared.accountRecord(for: accountID)?.teamID
+
+        await bgContext.perform {
+            let accounts = Account.all(in: bgContext)
+            for acc in accounts {
+                acc.isActiveAccount = (acc.identifier == accountID) || (targetAppleID != nil && acc.appleID.lowercased() == targetAppleID!.lowercased())
+            }
+            let teams = Team.all(in: bgContext)
+            for team in teams {
+                if let targetTeamID = targetTeamID {
+                    team.isActiveTeam = (team.identifier == targetTeamID)
+                } else {
+                    team.isActiveTeam = team.account.isActiveAccount
+                }
+            }
+            try? bgContext.save()
+        }
+        await DatabaseManager.shared.viewContext.perform {
+            DatabaseManager.shared.viewContext.processPendingChanges()
+            DatabaseManager.shared.viewContext.refreshAllObjects()
+        }
     }
     
     @discardableResult
     public func getAuthenticatedSession() async throws -> ALTAppleAPISession {
+        if let activeID = self.activeAccountID {
+            return try await self.getAuthenticatedSession(for: activeID)
+        }
         return try await TaskChainCoalescer.shared.coalesce(key: "apple_auth_session") {
-            guard let adsid = self.adsid,                           // directory services id
-                  let xcodeToken = self.xcodeToken else             // xcode token
+            guard let adsid = self.adsid,
+                  let xcodeToken = self.xcodeToken else
             {
                 debugLog("[AuthManager] No stored tokens found.")
                 throw OperationError.notAuthenticated
             }
-            let anisetteData = try await AnisetteProvider.fetch()   // one time pass
+            let anisetteData = try await AnisetteProvider.fetch()
             let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
-            
+
             let session = ALTAppleAPISession(
                 dsid: adsid,
                 authToken: xcodeToken,
@@ -118,13 +247,91 @@ public final class AuthManager: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    public func getAuthenticatedSession(for account: ALTAccount) async throws -> ALTAppleAPISession {
+        let accountID = Keychain.shared.accountRecord(for: account.identifier)?.accountID
+            ?? Keychain.shared.accountRecord(forAppleID: account.appleID)?.accountID
+            ?? account.identifier
+        return try await self.getAuthenticatedSession(for: accountID)
+    }
+
+    @discardableResult
+    public func getAuthenticatedSession(for accountID: String) async throws -> ALTAppleAPISession {
+        return try await TaskChainCoalescer.shared.coalesce(key: "apple_auth_session_\(accountID)") {
+            guard let adsid = Keychain.shared.adsid(for: accountID) ?? (self.activeAccountID == accountID ? self.adsid : nil),
+                  let xcodeToken = Keychain.shared.xcodeToken(for: accountID) ?? (self.activeAccountID == accountID ? self.xcodeToken : nil) else
+            {
+                debugLog("[AuthManager] No stored tokens found for accountID: \(accountID).")
+                throw OperationError.notAuthenticated
+            }
+            let anisetteData = try await AnisetteProvider.fetch(accountID: accountID)
+            let xcodeVersion = await AnisetteConfigManager.shared.resolvedXcodeVersion()
+
+            let session = ALTAppleAPISession(
+                dsid: adsid,
+                authToken: xcodeToken,
+                anisetteData: anisetteData,
+                xcodeVersion: xcodeVersion
+            )
+            self.sessionsByAccountID[accountID] = session
+            if self.activeAccountID == accountID {
+                self.session = session
+            }
+            return session
+        }
+    }
+
     public func getAuthenticatedTeam() async throws -> ALTTeam {
+        if let activeID = self.activeAccountID,
+           let team = self.teamsByAccountID[activeID] {
+            return team
+        }
         if let team = self.team {
             return team
         }
-        
+
         let team = try await self.resolveActiveTeam()
         self.team = team
+        if let activeID = self.activeAccountID {
+            self.teamsByAccountID[activeID] = team
+        }
+        return team
+    }
+
+    public func getAuthenticatedTeam(for account: ALTAccount) async throws -> ALTTeam {
+        let accountID = Keychain.shared.accountRecord(for: account.identifier)?.accountID
+            ?? Keychain.shared.accountRecord(forAppleID: account.appleID)?.accountID
+            ?? account.identifier
+        return try await self.getAuthenticatedTeam(for: accountID)
+    }
+
+    public func getAuthenticatedTeam(for accountID: String) async throws -> ALTTeam {
+        if let cached = self.teamsByAccountID[accountID] {
+            return cached
+        }
+        let targetAppleID = Keychain.shared.appleID(for: accountID) ?? Keychain.shared.accountRecord(for: accountID)?.appleID
+        let targetTeamID = Keychain.shared.accountRecord(for: accountID)?.teamID
+
+        let team = try await DatabaseManager.shared.persistentContainer.performBackgroundTask { context -> ALTTeam in
+            if let targetTeamID = targetTeamID {
+                let pred = NSPredicate(format: "%K == %@", #keyPath(Team.identifier), targetTeamID)
+                if let dbTeam = Team.first(satisfying: pred, in: context) {
+                    return ALTTeam(identifier: dbTeam.identifier, name: dbTeam.name, type: dbTeam.type)
+                }
+            }
+            if let targetAppleID = targetAppleID {
+                let pred = NSPredicate(format: "%K == %@", #keyPath(Account.appleID), targetAppleID)
+                if let account = Account.first(satisfying: pred, in: context),
+                   let dbTeam = account.teams.first {
+                    return ALTTeam(identifier: dbTeam.identifier, name: dbTeam.name, type: dbTeam.type)
+                }
+            }
+            guard let dbTeam = DatabaseManager.shared.activeTeam(in: context) else {
+                throw OperationError.notAuthenticated
+            }
+            return ALTTeam(identifier: dbTeam.identifier, name: dbTeam.name, type: dbTeam.type)
+        }
+        self.teamsByAccountID[accountID] = team
         return team
     }
 

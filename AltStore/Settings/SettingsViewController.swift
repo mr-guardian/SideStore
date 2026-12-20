@@ -615,8 +615,9 @@ private extension SettingsViewController
         case .account:
             settingsHeaderFooterView.primaryLabel.text = NSLocalizedString("ACCOUNT", comment: "")
             
-            settingsHeaderFooterView.button.setTitle(NSLocalizedString("SIGN OUT", comment: ""), for: .normal)
-            settingsHeaderFooterView.button.addTarget(self, action: #selector(SettingsViewController.signOut(_:)), for: .primaryActionTriggered)
+            settingsHeaderFooterView.button.setTitle(NSLocalizedString("ACCOUNTS", comment: ""), for: .normal)
+            settingsHeaderFooterView.button.removeTarget(self, action: #selector(SettingsViewController.signOut(_:)), for: .primaryActionTriggered)
+            settingsHeaderFooterView.button.addTarget(self, action: #selector(SettingsViewController.openAccounts(_:)), for: .primaryActionTriggered)
             settingsHeaderFooterView.button.isHidden = false
             
         case .appRefresh:
@@ -741,6 +742,19 @@ private extension SettingsViewController
         }
     }
     
+    @objc func openAccounts(_ sender: Any)
+    {
+        let accountsView = AccountsView(
+            presentingViewController: self,
+            onAccountsChanged: { [weak self] in
+                self?.update()
+            }
+        )
+        let hostingController = UIHostingController(rootView: accountsView)
+        hostingController.title = NSLocalizedString("Accounts", comment: "")
+        self.navigationController?.pushViewController(hostingController, animated: true)
+    }
+
     @objc func signOut(_ sender: UIBarButtonItem)
     {
         debugLog("[SettingsVC] signOut() invoked by user action")

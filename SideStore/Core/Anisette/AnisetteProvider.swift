@@ -10,17 +10,17 @@ import Foundation
 import SideSign
 
 enum AnisetteProvider {
-    static func fetch(handler: AnisetteServerHandler? = nil) async throws -> ALTAnisetteData {
+    static func fetch(accountID: String? = nil, handler: AnisetteServerHandler? = nil) async throws -> ALTAnisetteData {
         if UserDefaults.standard.useOnDeviceAnisette {
             debugLog("[AnisetteProvider] Fetching anisette via On-Device Anisette (ODA)...")
             return try await OnDeviceAnisetteManager.shared.fetchAnisetteData()
         } else {
             debugLog("[AnisetteProvider] Fetching anisette via remote server...")
-            return try await fetchRemote(handler: handler)
+            return try await fetchRemote(accountID: accountID, handler: handler)
         }
     }
 
-    private static func fetchRemote(handler: AnisetteServerHandler? = nil) async throws -> ALTAnisetteData {
+    private static func fetchRemote(accountID: String? = nil, handler: AnisetteServerHandler? = nil) async throws -> ALTAnisetteData {
         let serverUrlStrings = await AnisetteServersManager.shared.getActiveServerURLs()
         let servers = serverUrlStrings.compactMap { URL(string: $0) }
         guard !servers.isEmpty else {
@@ -31,8 +31,8 @@ enum AnisetteProvider {
         let startIndex = servers.firstIndex(where: { $0.absoluteString == lastServer }) ?? 0
 
         let provider = SideSign.AnisetteDataManager.shared
-        let existingBlob = AnisetteConfigManager.shared.anisetteAdiBlob.flatMap { Data(base64Encoded: $0) }
-        let identifier = await AnisetteConfigManager.shared.resolveDeviceIdentifier()
+        let existingBlob = (accountID.flatMap { AnisetteConfigManager.shared.anisetteAdiBlob(for: $0) } ?? AnisetteConfigManager.shared.anisetteAdiBlob).flatMap { Data(base64Encoded: $0) }
+        let identifier = await AnisetteConfigManager.shared.resolveDeviceIdentifier(for: accountID)
         let headers = await AnisetteConfigManager.shared.makeRequestHeaders()
 
         let (anisetteData, newAdiBlob) = try await provider.fetchAnisetteDataWithFailover(
@@ -64,7 +64,11 @@ enum AnisetteProvider {
         )
 
         if let freshBlob = newAdiBlob {
-            AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
+            if let accountID = accountID {
+                AnisetteConfigManager.shared.setAnisetteAdiBlob(freshBlob.base64EncodedString(), for: accountID)
+            } else {
+                AnisetteConfigManager.shared.anisetteAdiBlob = freshBlob.base64EncodedString()
+            }
         }
 
         return anisetteData

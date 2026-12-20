@@ -17,6 +17,7 @@ final class RefreshGroup: NSObject
     let progress = Progress.discreteProgress(totalUnitCount: 100)
     var error: Error?
     var isCellularRefreshGroup: Bool = false
+    var signingAccountID: String?
     let operationStartTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
     
     var completionHandler: (([String: Result<InstalledApp, Error>]) -> Void)?

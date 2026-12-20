@@ -48,7 +48,7 @@ class FetchProvisioningProfilesOperation: BasePipelineOperation<InstallAppOperat
             return profiles
         }
 
-        let team = try await AuthManager.shared.getAuthenticatedTeam()
+        let team = try await self.context.resolvedAuthenticatedTeam()
         self.debugLog("[FetchProvisioningProfiles] Executing for app \(targetAppBundle.bundleIdentifier), targetBundleID: \(effectiveBundleId), team: \(team.identifier), useMainProfile: \(self.context.useMainProfile)")
         
         self.setProgress(10)

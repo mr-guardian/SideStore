@@ -167,6 +167,12 @@ final class SignInOperation: BaseStandaloneOperation<StandaloneOperationContext,
         AuthManager.shared.xcodeToken = session.authToken
         AuthManager.shared.currentAppleID = appleID
         AuthManager.shared.password = password
+        AuthManager.shared.saveAuthenticatedAccount(
+            account: account,
+            session: session,
+            password: password,
+            makeActive: true
+        )
         
         return (account, session)
     }

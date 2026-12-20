@@ -47,9 +47,11 @@ final class PipelineRunner: Sendable
     func performSingleOperation(_ operation: AppOperation,
                                 handler: PipelineExecutionHandler,
                                 dbContext: NSManagedObjectContext,
+                                signingAccountID: String? = nil,
                                 completionHandler: @escaping (Result<InstalledApp, Error>) -> Void) -> RefreshGroup
     {
         let group = RefreshGroup(dbContext: dbContext)
+        group.signingAccountID = signingAccountID
         group.completionHandler = { (results) in
             do
             {
@@ -313,6 +315,11 @@ final class PipelineRunner: Sendable
     private func performPipeline(for operation: AppOperation, handler: PipelineExecutionHandler, group: RefreshGroup, operationsCount: Int = 1) async throws -> InstalledApp
     {
         let pipelineSteps = PipelineStepDefinition.steps(for: operation)
+        let resolvedAccountID = (operation.app as? InstalledApp)?.signedByAccountID
+            ?? group.signingAccountID
+            ?? AuthManager.shared.activeAccountID
+        let activeCert = resolvedAccountID.flatMap { CertificateManager.shared.activeCertificate(for: $0)?.certificate }
+            ?? CertificateManager.shared.activeCertificate?.certificate
         let context = InstallAppOperationContext(
             pipelineSteps: pipelineSteps,
             bundleIdentifier: operation.bundleIdentifier,
@@ -320,8 +327,9 @@ final class PipelineRunner: Sendable
             sharedContext: group.sharedContext,
             handler: handler,
             additionalEntitlements: defaultEntitlements,
-            activeSigningCertificate: CertificateManager.shared.activeCertificate?.certificate
+            activeSigningCertificate: activeCert
         )
+        context.signingAccountID = resolvedAccountID
         context.isCellularRefreshGroup = group.isCellularRefreshGroup
         context.groupOperationsCount = operationsCount
         

@@ -33,6 +33,7 @@ public final class CertificateManager: @unchecked Sendable {
     private let metadataPrefix = "certMetadata_"
     
     public private(set) var activeCertificate: ActiveSigningCertificate?
+    private var certificatesByAccountID: [String: ActiveSigningCertificate] = [:]
     
     private init() {
         _ = try? loadActiveCertificate()
@@ -94,9 +95,16 @@ public final class CertificateManager: @unchecked Sendable {
                 let p12Data = try Self.convert(cert, password: password)
                 Keychain.shared.signingCertificate = p12Data
                 Keychain.shared.signingCertificatePassword = password
+                if let activeID = Keychain.shared.activeAccountRecord()?.accountID {
+                    Keychain.shared.setSigningCertificate(p12Data, for: activeID)
+                    Keychain.shared.setSigningCertificatePassword(password, for: activeID)
+                }
                 saveCertificate(cert)
                 let active = ActiveSigningCertificate(certificate: cert, p12Data: p12Data, password: password)
                 self.activeCertificate = active
+                if let activeID = Keychain.shared.activeAccountRecord()?.accountID {
+                    self.certificatesByAccountID[activeID] = active
+                }
                 debugLog("[CertificateManager] setActiveCertificate: Successfully stored certificate (serial: \(cert.serialNumber)).")
             } catch {
                 debugLog("[CertificateManager] setActiveCertificate failed to export/encrypt certificate: \(error)")
@@ -113,7 +121,66 @@ public final class CertificateManager: @unchecked Sendable {
     public func clearActiveCertificate() {
         debugLog("[CertificateManager] clearActiveCertificate: Clearing active certificate.")
         self.activeCertificate = nil
+        if let activeID = Keychain.shared.activeAccountRecord()?.accountID {
+            self.certificatesByAccountID.removeValue(forKey: activeID)
+            Keychain.shared.setSigningCertificate(nil, for: activeID)
+            Keychain.shared.setSigningCertificatePassword(nil, for: activeID)
+        }
         Keychain.shared.clearCertificates()
+    }
+
+    // MARK: - Per-Account Certificate Isolation
+
+    public func activeCertificate(for accountID: String) -> ActiveSigningCertificate? {
+        if let cached = self.certificatesByAccountID[accountID] {
+            return cached
+        }
+        return try? self.loadCertificate(for: accountID)
+    }
+
+    @discardableResult
+    public func loadCertificate(for accountID: String) throws -> ActiveSigningCertificate? {
+        guard let data = Keychain.shared.signingCertificate(for: accountID) else {
+            self.certificatesByAccountID.removeValue(forKey: accountID)
+            return nil
+        }
+        let password = Keychain.shared.signingCertificatePassword(for: accountID)
+        let cert = try Self.parse(data, password: password)
+        let active = ActiveSigningCertificate(certificate: cert, p12Data: data, password: password)
+        self.certificatesByAccountID[accountID] = active
+        if Keychain.shared.activeAccountRecord()?.accountID == accountID {
+            self.activeCertificate = active
+        }
+        return active
+    }
+
+    public func setCertificate(_ cert: ALTCertificate?, for accountID: String) throws {
+        if let cert = cert {
+            let password = getPassword(for: cert)
+            let p12Data = try Self.convert(cert, password: password)
+            Keychain.shared.setSigningCertificate(p12Data, for: accountID)
+            Keychain.shared.setSigningCertificatePassword(password, for: accountID)
+            saveCertificate(cert)
+            let active = ActiveSigningCertificate(certificate: cert, p12Data: p12Data, password: password)
+            self.certificatesByAccountID[accountID] = active
+            if Keychain.shared.activeAccountRecord()?.accountID == accountID {
+                self.activeCertificate = active
+                Keychain.shared.signingCertificate = p12Data
+                Keychain.shared.signingCertificatePassword = password
+            }
+        } else {
+            self.clearCertificate(for: accountID)
+        }
+    }
+
+    public func clearCertificate(for accountID: String) {
+        self.certificatesByAccountID.removeValue(forKey: accountID)
+        Keychain.shared.setSigningCertificate(nil, for: accountID)
+        Keychain.shared.setSigningCertificatePassword(nil, for: accountID)
+        if Keychain.shared.activeAccountRecord()?.accountID == accountID {
+            self.activeCertificate = nil
+            Keychain.shared.clearCertificates()
+        }
     }
     
     // MARK: - Certificate Encoding Helpers

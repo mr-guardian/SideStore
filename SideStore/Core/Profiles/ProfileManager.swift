@@ -17,11 +17,59 @@ public final class ProfileManager: @unchecked Sendable {
     private let assignedProfilesKey = "assignedAppProvisioningProfiles"
 
     public var profilesDirectory: URL {
-        let url = fileManager.applicationSupportDirectory.appendingPathComponent("ProvisioningProfiles", isDirectory: true)
+        return profilesDirectory(for: nil)
+    }
+
+    public func profilesDirectory(for accountID: String?) -> URL {
+        var url = fileManager.applicationSupportDirectory.appendingPathComponent("ProvisioningProfiles", isDirectory: true)
+        if let accountID = accountID, !accountID.isEmpty {
+            url = url.appendingPathComponent(accountID, isDirectory: true)
+        }
         if !fileManager.fileExists(atPath: url.path) {
             try? fileManager.createDirectory(at: url, withIntermediateDirectories: true, attributes: nil)
         }
         return url
+    }
+
+    public func getAllLocalProfiles(for accountID: String?) -> [ALTProvisioningProfile] {
+        let directory = profilesDirectory(for: accountID)
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return []
+        }
+
+        var profiles: [ALTProvisioningProfile] = []
+        for file in files where file.pathExtension.lowercased() == "mobileprovision" {
+            if let data = try? Data(contentsOf: file),
+               let profile = try? ALTProvisioningProfile(data: data) {
+                profiles.append(profile)
+            }
+        }
+        return profiles.sorted { $0.expirationDate > $1.expirationDate }
+    }
+
+    @discardableResult
+    public func importProfile(data: Data, for accountID: String?) throws -> ALTProvisioningProfile {
+        let profile = try ALTProvisioningProfile(data: data)
+        let directory = profilesDirectory(for: accountID)
+        let destinationURL = directory.appendingPathComponent("\(profile.uuid.uuidString).mobileprovision")
+        try data.write(to: destinationURL, options: .atomic)
+        debugLog("[ProfileManager] Imported provisioning profile '\(profile.name)' (\(profile.uuid)) for account '\(accountID ?? "shared")'")
+        return profile
+    }
+
+    public func getProfile(uuid: UUID, for accountID: String?) -> ALTProvisioningProfile? {
+        let fileURL = profilesDirectory(for: accountID).appendingPathComponent("\(uuid.uuidString).mobileprovision")
+        guard fileManager.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL),
+              let profile = try? ALTProvisioningProfile(data: data) else {
+            return nil
+        }
+        return profile
+    }
+
+    public func deleteProfile(uuid: UUID, for accountID: String?) {
+        let fileURL = profilesDirectory(for: accountID).appendingPathComponent("\(uuid.uuidString).mobileprovision")
+        try? fileManager.removeItem(at: fileURL)
     }
 
     private init() {}

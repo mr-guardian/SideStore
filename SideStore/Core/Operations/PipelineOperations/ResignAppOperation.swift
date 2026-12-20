@@ -21,7 +21,7 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         }
         try await super.executePreconditionCheck(parentProgress: parentProgress)
         
-        let team = try await AuthManager.shared.getAuthenticatedTeam()
+        let team = try await self.context.resolvedAuthenticatedTeam()
         guard
             let appBundle = self.context.targetAppBundle,
             let profiles = self.context.provisioningProfiles,
@@ -96,7 +96,7 @@ final class ResignAppOperation: BasePipelineOperation<InstallAppOperationContext
         var additionalValues: [String: Any] = [Bundle.Info.urlTypes: allURLSchemes]
 
         if targetAppBundle.isAltStoreApp {
-            if let activeCert = CertificateManager.shared.activeCertificate {
+            if let activeCert = (self.context.resolvedSigningAccountID.flatMap { CertificateManager.shared.activeCertificate(for: $0) } ?? CertificateManager.shared.activeCertificate) {
                 additionalValues[Bundle.Info.certificateID] = activeCert.serialNumber
                 let certURL = appBundle.fileURL.appendingPathComponent("ALTCertificate.p12")
                 try activeCert.p12Data.write(to: certURL, options: .atomic)

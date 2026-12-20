@@ -1163,7 +1163,10 @@ private extension MyAppsViewController
                 #endif
             },
             onConfirm: { [weak self] url in
-                self?.sideloadApp(at: url) { _ in }
+                guard let self = self else { return }
+                self.presentAccountPickerIfNeeded { [weak self] selectedAccountID in
+                    self?.sideloadApp(at: url, accountID: selectedAccountID) { _ in }
+                }
             }
         )
     }
@@ -1195,12 +1198,42 @@ private extension MyAppsViewController
     }
     #endif
     
-    func sideloadApp(at url: URL, completion: @escaping (Result<Void, Error>) -> Void)
+
+    private func presentAccountPickerIfNeeded(completion: @escaping (String?) -> Void)
+    {
+        let accounts = AuthManager.shared.accounts
+        guard accounts.count > 1 else {
+            completion(accounts.first?.accountID ?? AuthManager.shared.activeAccountID)
+            return
+        }
+
+        let alert = UIAlertController(
+            title: NSLocalizedString("Select Apple ID", comment: ""),
+            message: NSLocalizedString("Choose which account should sign this app.", comment: ""),
+            preferredStyle: .actionSheet
+        )
+        for account in accounts {
+            let title = account.isActive ? "\(account.appleID) (Active)" : account.appleID
+            alert.addAction(UIAlertAction(title: title, style: .default) { _ in
+                completion(account.accountID)
+            })
+        }
+        alert.addAction(UIAlertAction(title: NSLocalizedString("Cancel", comment: ""), style: .cancel, handler: nil))
+
+        if let popover = alert.popoverPresentationController {
+            popover.barButtonItem = self.navigationItem.leftBarButtonItem
+            popover.sourceView = self.view
+            popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 0, height: 0)
+        }
+        self.present(alert, animated: true)
+    }
+
+    func sideloadApp(at url: URL, accountID: String? = nil, completion: @escaping (Result<Void, Error>) -> Void)
     {
         self.pendingImportURL = nil
         self.navigationItem.leftBarButtonItem?.isIndicatingActivity = true
         
-        let group = AppManager.shared.install(.url(url), presentingViewController: self) { [weak self] result in
+        let group = AppManager.shared.install(.url(url), presentingViewController: self, accountID: accountID) { [weak self] result in
             Task { @MainActor in
                 self?.navigationItem.leftBarButtonItem?.isIndicatingActivity = false
                 self?.sideloadingProgressView.observedProgress = nil
@@ -3026,8 +3059,11 @@ extension MyAppsViewController: UIDocumentPickerDelegate
         guard let fileURL = urls.first else { return }
         
         InstallAppDialog.present(ipaURL: fileURL, from: self) { [weak self] in
-            self?.sideloadApp(at: fileURL) { (result) in
-                debugLog("Sideloaded app at \(fileURL) with result: \(result)")
+            guard let self = self else { return }
+            self.presentAccountPickerIfNeeded { [weak self] selectedAccountID in
+                self?.sideloadApp(at: fileURL, accountID: selectedAccountID) { (result) in
+                    debugLog("Sideloaded app at \(fileURL) with result: \(result)")
+                }
             }
         }
     }

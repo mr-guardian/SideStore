@@ -56,8 +56,30 @@ public actor AnisetteConfigManager {
         set { Keychain.shared.adiPb = newValue }
     }
     
-    public func resolveDeviceIdentifier() -> UUID {
-        if let storedId = anisetteIdentifier, !storedId.isEmpty {
+    public nonisolated func anisetteIdentifier(for accountID: String) -> String? {
+        Keychain.shared.anisetteIdentifier(for: accountID)
+    }
+
+    public nonisolated func setAnisetteIdentifier(_ value: String?, for accountID: String) {
+        Keychain.shared.setAnisetteIdentifier(value, for: accountID)
+    }
+
+    public nonisolated func anisetteAdiBlob(for accountID: String) -> String? {
+        Keychain.shared.anisetteAdiPb(for: accountID)
+    }
+
+    public nonisolated func setAnisetteAdiBlob(_ value: String?, for accountID: String) {
+        Keychain.shared.setAnisetteAdiPb(value, for: accountID)
+    }
+
+    public func resolveDeviceIdentifier(for accountID: String? = nil) -> UUID {
+        let storedId: String?
+        if let accountID = accountID {
+            storedId = Keychain.shared.anisetteIdentifier(for: accountID) ?? anisetteIdentifier
+        } else {
+            storedId = anisetteIdentifier
+        }
+        if let storedId = storedId, !storedId.isEmpty {
             if let parsed = UUID(uuidString: storedId) {
                 return parsed
             }
@@ -67,7 +89,11 @@ public actor AnisetteConfigManager {
             }
         }
         let generated = UUID()
-        anisetteIdentifier = generated.uuidString
+        if let accountID = accountID {
+            Keychain.shared.setAnisetteIdentifier(generated.uuidString, for: accountID)
+        } else {
+            anisetteIdentifier = generated.uuidString
+        }
         return generated
     }
     

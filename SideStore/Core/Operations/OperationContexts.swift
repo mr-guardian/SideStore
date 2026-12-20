@@ -277,6 +277,25 @@ class InstallAppOperationContext: PipelineOperationContext
     var useMainProfile = false
     var isFinished = false
     var isCellularRefreshGroup: Bool = false
+    var signingAccountID: String?
+
+    var resolvedSigningAccountID: String? {
+        self.signingAccountID ?? self.installedApp?.signedByAccountID ?? AuthManager.shared.activeAccountID
+    }
+
+    func resolvedAuthenticatedTeam() async throws -> ALTTeam {
+        if let accountID = self.resolvedSigningAccountID {
+            return try await AuthManager.shared.getAuthenticatedTeam(for: accountID)
+        }
+        return try await AuthManager.shared.getAuthenticatedTeam()
+    }
+
+    func resolvedAuthenticatedSession() async throws -> ALTAppleAPISession {
+        if let accountID = self.resolvedSigningAccountID {
+            return try await AuthManager.shared.getAuthenticatedSession(for: accountID)
+        }
+        return try await AuthManager.shared.getAuthenticatedSession()
+    }
     var groupOperationsCount: Int = 1
 
     var overrideSigningCertificate: ALTCertificate?

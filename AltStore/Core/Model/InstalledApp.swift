@@ -145,6 +145,7 @@ public class InstalledApp: BaseEntity, InstalledAppProtocol
     @NSManaged public var storeBuildVersion: String?
     @NSManaged public var certificateStatusRaw: String?
     @NSManaged public var appBundleFingerprint: String?
+    @NSManaged public var signedByAccountID: String?
     
     public var certificateStatus: CertificateStatus {
         get {
@@ -254,7 +255,7 @@ public class InstalledApp: BaseEntity, InstalledAppProtocol
         super.init(entity: entity, insertInto: context)
     }
     
-    public init(resignedAppBundle: ALTApplication, originalBundleIdentifier: String, certificateSerialNumber: String?, storeBuildVersion: String?, context: NSManagedObjectContext) throws
+    public init(resignedAppBundle: ALTApplication, originalBundleIdentifier: String, certificateSerialNumber: String?, storeBuildVersion: String?, signedByAccountID: String? = nil, context: NSManagedObjectContext) throws
     {
         super.init(entity: InstalledApp.entity(), insertInto: context)
         
@@ -277,7 +278,7 @@ public class InstalledApp: BaseEntity, InstalledAppProtocol
         // In practice this update() is redundant because we always call update() again after init from callers,
         // but better to have an init that is guaranteed to successfully initialize an object
         // than one that has a hidden assumption a second method will be called.
-        self.update(resignedAppBundle: resignedAppBundle, certificateSerialNumber: certificateSerialNumber, storeBuildVersion: storeBuildVersion)
+        self.update(resignedAppBundle: resignedAppBundle, certificateSerialNumber: certificateSerialNumber, storeBuildVersion: storeBuildVersion, signedByAccountID: signedByAccountID)
     }
 }
 
@@ -290,7 +291,7 @@ public extension InstalledApp
         return localizedVersion
     }
     
-    func update(resignedAppBundle: ALTApplication, certificateSerialNumber: String?, storeBuildVersion: String?)
+    func update(resignedAppBundle: ALTApplication, certificateSerialNumber: String?, storeBuildVersion: String?, signedByAccountID: String? = nil)
     {
         self.name = resignedAppBundle.name
         
@@ -301,6 +302,9 @@ public extension InstalledApp
         self.storeBuildVersion = storeBuildVersion
         
         self.certificateSerialNumber = certificateSerialNumber
+        if let signedByAccountID = signedByAccountID {
+            self.signedByAccountID = signedByAccountID
+        }
         
         if let provisioningProfile = resignedAppBundle.provisioningProfile
         {

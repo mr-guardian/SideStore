@@ -19,107 +19,157 @@ struct AccountsView: View {
 
     var body: some View {
         List {
-            Section {
-                if accounts.isEmpty {
-                    Text(NSLocalizedString("No Apple ID accounts signed in.", comment: ""))
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(accounts) { record in
-                        Button {
-                            guard !record.isActive else { return }
-                            setActive(record)
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: record.isActive ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(record.isActive ? Color.accentColor : Color.secondary)
-                                    .font(.title3)
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(record.appleID)
-                                        .foregroundStyle(.primary)
-                                        .font(.body)
-
-                                    HStack(spacing: 6) {
-                                        if record.isActive {
-                                            Text(NSLocalizedString("Active", comment: ""))
-                                                .font(.caption)
-                                                .fontWeight(.medium)
-                                                .foregroundStyle(Color.accentColor)
-                                        }
-                                        if let teamID = record.teamID, !teamID.isEmpty {
-                                            Text(teamID)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-
-                                Spacer()
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
-                                accountPendingRemoval = record
-                            } label: {
-                                Label(NSLocalizedString("Remove", comment: ""), systemImage: "trash")
-                            }
-                        }
-                    }
-                }
-            } header: {
-                Text(NSLocalizedString("Apple ID Accounts", comment: ""))
-            } footer: {
-                Text(NSLocalizedString("Tap an account to make it the default for new installs. Existing apps continue refreshing with the account that signed them.", comment: ""))
-            }
-
-            Section {
-                Button {
-                    addAccount()
-                } label: {
-                    HStack {
-                        Image(systemName: "plus.circle.fill")
-                        Text(NSLocalizedString("Add Apple ID", comment: ""))
-                        if isWorking {
-                            Spacer()
-                            ProgressView()
-                        }
-                    }
-                }
-                .disabled(isWorking)
-            }
+            accountsSection
+            addAccountSection
         }
         .navigationTitle(NSLocalizedString("Accounts", comment: ""))
         .alert(
             NSLocalizedString("Remove Account?", comment: ""),
-            isPresented: Binding(
-                get: { accountPendingRemoval != nil },
-                set: { if !$0 { accountPendingRemoval = nil } }
-            ),
-            presenting: accountPendingRemoval
-        ) { record in
-            Button(NSLocalizedString("Remove", comment: ""), role: .destructive) {
-                remove(record)
-            }
-            Button(NSLocalizedString("Cancel", comment: ""), role: .cancel) {}
-        } message: { record in
-            Text(String(format: NSLocalizedString("Sign out and remove %@ from this device?", comment: ""), record.appleID))
-        }
+            isPresented: isShowingRemoveAlert,
+            presenting: accountPendingRemoval,
+            actions: removeAlertActions,
+            message: removeAlertMessage
+        )
         .alert(
             NSLocalizedString("Account Error", comment: ""),
-            isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )
-        ) {
-            Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
+            isPresented: isShowingErrorAlert,
+            actions: errorAlertActions,
+            message: errorAlertMessage
+        )
         .onAppear {
             reloadAccounts()
         }
+    }
+
+    private var accountsSection: some View {
+        Section {
+            if accounts.isEmpty {
+                Text(NSLocalizedString("No Apple ID accounts signed in.", comment: ""))
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(accounts) { record in
+                    accountRow(for: record)
+                }
+            }
+        } header: {
+            Text(NSLocalizedString("Apple ID Accounts", comment: ""))
+        } footer: {
+            Text(NSLocalizedString("Tap an account to make it the default for new installs. Existing apps continue refreshing with the account that signed them.", comment: ""))
+        }
+    }
+
+    private func accountRow(for record: AccountRecord) -> some View {
+        Button {
+            guard !record.isActive else { return }
+            setActive(record)
+        } label: {
+            HStack(spacing: 12) {
+                accountStatusIcon(isActive: record.isActive)
+                accountDetails(for: record)
+                Spacer()
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                accountPendingRemoval = record
+            } label: {
+                Label(NSLocalizedString("Remove", comment: ""), systemImage: "trash")
+            }
+        }
+    }
+
+    private func accountStatusIcon(isActive: Bool) -> some View {
+        let symbolName = isActive ? "checkmark.circle.fill" : "circle"
+        let tint: Color = isActive ? .accentColor : .secondary
+        return Image(systemName: symbolName)
+            .foregroundStyle(tint)
+            .font(.title3)
+    }
+
+    private func accountDetails(for record: AccountRecord) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(record.appleID)
+                .foregroundStyle(.primary)
+                .font(.body)
+
+            HStack(spacing: 6) {
+                if record.isActive {
+                    Text(NSLocalizedString("Active", comment: ""))
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .foregroundStyle(Color.accentColor)
+                }
+                if let teamID = record.teamID, !teamID.isEmpty {
+                    Text(teamID)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var addAccountSection: some View {
+        Section {
+            Button {
+                addAccount()
+            } label: {
+                HStack {
+                    Image(systemName: "plus.circle.fill")
+                    Text(NSLocalizedString("Add Apple ID", comment: ""))
+                    if isWorking {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isWorking)
+        }
+    }
+
+    private var isShowingRemoveAlert: Binding<Bool> {
+        Binding<Bool>(
+            get: { accountPendingRemoval != nil },
+            set: { newValue in
+                if !newValue {
+                    accountPendingRemoval = nil
+                }
+            }
+        )
+    }
+
+    private var isShowingErrorAlert: Binding<Bool> {
+        Binding<Bool>(
+            get: { errorMessage != nil },
+            set: { newValue in
+                if !newValue {
+                    errorMessage = nil
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func removeAlertActions(_ record: AccountRecord) -> some View {
+        Button(NSLocalizedString("Remove", comment: ""), role: .destructive) {
+            remove(record)
+        }
+        Button(NSLocalizedString("Cancel", comment: ""), role: .cancel) {}
+    }
+
+    private func removeAlertMessage(_ record: AccountRecord) -> some View {
+        let format = NSLocalizedString("Sign out and remove %@ from this device?", comment: "")
+        return Text(String(format: format, record.appleID))
+    }
+
+    @ViewBuilder
+    private func errorAlertActions() -> some View {
+        Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
+    }
+
+    private func errorAlertMessage() -> some View {
+        Text(errorMessage ?? "")
     }
 
     private func reloadAccounts() {

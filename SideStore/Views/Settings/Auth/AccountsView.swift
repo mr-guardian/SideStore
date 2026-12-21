@@ -59,7 +59,7 @@ struct AccountsView: View {
     }
 
     private func accountRow(for record: AccountRecord) -> some View {
-        Button {
+        SwiftUI.Button {
             guard !record.isActive else { return }
             setActive(record)
         } label: {
@@ -72,7 +72,7 @@ struct AccountsView: View {
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button(role: .destructive) {
+            SwiftUI.Button(role: .destructive) {
                 accountPendingRemoval = record
             } label: {
                 Label(NSLocalizedString("Remove", comment: ""), systemImage: "trash")
@@ -112,7 +112,7 @@ struct AccountsView: View {
 
     private var addAccountSection: some View {
         Section {
-            Button {
+            SwiftUI.Button {
                 addAccount()
             } label: {
                 HStack {
@@ -152,10 +152,10 @@ struct AccountsView: View {
 
     @ViewBuilder
     private func removeAlertActions(_ record: AccountRecord) -> some View {
-        Button(NSLocalizedString("Remove", comment: ""), role: .destructive) {
+        SwiftUI.Button(NSLocalizedString("Remove", comment: ""), role: .destructive) {
             remove(record)
         }
-        Button(NSLocalizedString("Cancel", comment: ""), role: .cancel) {}
+        SwiftUI.Button(NSLocalizedString("Cancel", comment: ""), role: .cancel) {}
     }
 
     private func removeAlertMessage(_ record: AccountRecord) -> some View {
@@ -165,7 +165,7 @@ struct AccountsView: View {
 
     @ViewBuilder
     private func errorAlertActions() -> some View {
-        Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
+        SwiftUI.Button(NSLocalizedString("OK", comment: ""), role: .cancel) {}
     }
 
     private func errorAlertMessage() -> some View {
